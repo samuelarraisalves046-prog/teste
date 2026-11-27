@@ -1,0 +1,141 @@
+name: Publicar artigo pelo DOI
+
+# Aba Actions → "Publicar artigo pelo DOI" → botão "Run workflow"
+on:
+  workflow_dispatch:
+    inputs:
+      doi:
+        description: "DOI do Zenodo (ex.: 10.5281/zenodo.20361213) ou link do registro"
+        required: true
+        type: string
+      area:
+        description: "Área / curso principal"
+        required: true
+        type: choice
+        options:
+          - "Biomedicina"
+          - "Enfermagem"
+          - "Farmácia"
+          - "Fisioterapia"
+          - "Medicina Veterinária"
+          - "Odontologia"
+          - "Psicologia"
+          - "Medicina"
+          - "Direito"
+          - "Geografia"
+          - "História"
+          - "Jornalismo"
+          - "Letras"
+          - "Pedagogia"
+          - "Física"
+          - "Química"
+          - "Engenharia Civil"
+          - "Engenharia Elétrica"
+          - "Engenharia de Produção"
+          - "Engenharia de Computação"
+          - "Ciência da Computação"
+          - "Sistemas de Informação"
+          - "Administração"
+          - "Ciências Contábeis"
+          - "Serviço Social"
+          - "Arquitetura e Urbanismo"
+          - "Economia"
+          - "Enfermagem (UNIP)"
+          - "Educação Física (UNIP)"
+          - "Fisioterapia (UNIP)"
+          - "Farmácia (UniGrande)"
+          - "Fisioterapia (UniGrande)"
+          - "Terapia Ocupacional (UniGrande)"
+          - "Nutrição (UniGrande)"
+          - "Biomedicina (UniGrande)"
+          - "Pedagogia (UniGrande)"
+          - "Educação Física (UniGrande)"
+          - "Jornalismo (UniGrande)"
+          - "Serviço Social (UniGrande)"
+          - "Ciências Contábeis (UniGrande)"
+          - "Administração (UniGrande)"
+          - "Gestão Comercial (UniGrande)"
+          - "Gestão Financeira (UniGrande)"
+      area2:
+        description: "Segunda área / curso (opcional)"
+        required: false
+        type: choice
+        default: "(nenhuma)"
+        options:
+          - "(nenhuma)"
+          - "Biomedicina"
+          - "Enfermagem"
+          - "Farmácia"
+          - "Fisioterapia"
+          - "Medicina Veterinária"
+          - "Odontologia"
+          - "Psicologia"
+          - "Medicina"
+          - "Direito"
+          - "Geografia"
+          - "História"
+          - "Jornalismo"
+          - "Letras"
+          - "Pedagogia"
+          - "Física"
+          - "Química"
+          - "Engenharia Civil"
+          - "Engenharia Elétrica"
+          - "Engenharia de Produção"
+          - "Engenharia de Computação"
+          - "Ciência da Computação"
+          - "Sistemas de Informação"
+          - "Administração"
+          - "Ciências Contábeis"
+          - "Serviço Social"
+          - "Arquitetura e Urbanismo"
+          - "Economia"
+          - "Enfermagem (UNIP)"
+          - "Educação Física (UNIP)"
+          - "Fisioterapia (UNIP)"
+          - "Farmácia (UniGrande)"
+          - "Fisioterapia (UniGrande)"
+          - "Terapia Ocupacional (UniGrande)"
+          - "Nutrição (UniGrande)"
+          - "Biomedicina (UniGrande)"
+          - "Pedagogia (UniGrande)"
+          - "Educação Física (UniGrande)"
+          - "Jornalismo (UniGrande)"
+          - "Serviço Social (UniGrande)"
+          - "Ciências Contábeis (UniGrande)"
+          - "Administração (UniGrande)"
+          - "Gestão Comercial (UniGrande)"
+          - "Gestão Financeira (UniGrande)"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Buscar dados e PDF no Zenodo
+        env:
+          DOI: ${{ inputs.doi }}
+          AREA: ${{ inputs.area }}
+          AREA2: ${{ inputs.area2 }}
+        run: python3 publicar_doi.py "$DOI" "$AREA" "$AREA2"
+      - name: Salvar no site
+        env:
+          MENSAGEM: "Novo artigo: ${{ inputs.doi }}"
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          for d in artigos-novos uploads pdfs; do if [ -e "$d" ]; then git add -A "$d"; fi; done
+          git diff --cached --quiet && exit 0
+          git commit -m "$MENSAGEM"
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done
+          exit 1
