@@ -748,13 +748,6 @@ def paginador(base, n, total):
     itens = []
     if n > 1:
         itens.append(f"<a class='pdf-button' rel='prev' href='{url_pagina(base, n - 1)}'><i class='fas fa-arrow-left'></i> ANTERIOR</a>")
-    for i in range(1, total + 1):
-        if i == n:
-            itens.append(f"<span class='pag-atual' aria-current='page'>{i}</span>")
-        elif i in (1, total) or abs(i - n) <= 2:
-            itens.append(f"<a class='pag-num' href='{url_pagina(base, i)}'>{i}</a>")
-        elif abs(i - n) == 3:
-            itens.append("<span class='pag-sep'>…</span>")
     if n < total:
         itens.append(f"<a class='pdf-button' rel='next' href='{url_pagina(base, n + 1)}'>PRÓXIMA <i class='fas fa-arrow-right'></i></a>")
     return f"<nav class='paginacao' aria-label='Páginas'>{''.join(itens)}</nav>"
