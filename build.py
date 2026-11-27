@@ -796,7 +796,7 @@ def citacao_abnt(a):
         autores = "; ".join(nomes)
     partes = []
     if autores:
-        partes.append(E(autores) + ".")
+        partes.append(E(autores) + ("" if autores.endswith(".") else "."))
     partes.append(f"{E(a.titulo)}. <strong>{E(REVISTA)}</strong>, v. {a.volume}")
     s = " ".join(partes)
     if a.numero:
@@ -953,8 +953,7 @@ def pagina_artigo(a):
         botoes += f"<a class='pdf-button' href='https://doi.org/{E(a.doi, quote=True)}'><i class='fa-solid fa-link'></i> DOI: {E(a.doi)}</a>"
     if a.zenodo:
         botoes += f"<a class='pdf-button' href='https://zenodo.org/records/{a.zenodo}'><i class='fa-solid fa-database'></i> Zenodo</a>"
-    botoes += ("<a class='pdf-button' href='citacao.ris'><i class='fa-solid fa-quote-right'></i> RIS</a>"
-               "<a class='pdf-button' href='citacao.bib'><i class='fa-solid fa-quote-right'></i> BibTeX</a>")
+
     sufixo = {"unip": " - UNIP", "unigrande": " - UniGrande"}
     secoes = ", ".join(f"<a href='{s.url}'>{E(s.nome + sufixo.get(s.tipo, ''))}</a>"
                        for s in a.secoes if s.tipo != "volume")
@@ -972,7 +971,8 @@ def pagina_artigo(a):
 <div class='post-body'>
 {reescrever_links(a.corpo)}
 </div>
-<div class='como-citar'><h2>Como citar (ABNT)</h2><p>{citacao_abnt(a)}</p></div>
+<div class='como-citar'><h2>Como citar (ABNT)</h2><p>{citacao_abnt(a)}</p>
+<p class='exportar'>Exportar citação: <a href='citacao.ris'>Mendeley / Zotero / EndNote (RIS)</a> · <a href='citacao.bib'>LaTeX (BibTeX)</a></p></div>
 <p class='licenca'>Este artigo é publicado em acesso aberto sob a licença <a rel='license' href='{LICENCA_URL}'>Creative Commons Atribuição ({LICENCA_NOME})</a>.</p>
 </article>"""
     sidebar = sidebar_unip() if any(s.tipo.startswith("unip") for s in a.secoes) else None
