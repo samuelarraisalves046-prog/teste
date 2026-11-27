@@ -132,6 +132,8 @@ nav#main-nav { background: #fff; border-bottom: 3px solid var(--primary-color); 
 .paginacao .pag-num:hover { border-color: var(--primary-color); }
 .paginacao .pag-atual { background: var(--primary-color); color: #fff; border-color: var(--primary-color); }
 .paginacao .pag-sep { color: var(--text-light); }
+.como-citar .exportar { margin-top: 10px; font-size: 13px; color: var(--text-light); font-family: var(--font-sans); }
+.como-citar .exportar a { color: var(--primary-color); }
 .licenca { margin-top: 20px; font-size: 13px; color: var(--text-light); font-family: var(--font-sans); }
 footer.rodape { text-align: center; padding: 30px 20px; border-top: 1px solid #1e2d3d; color: #a0aec0; background: #0d1b2a; margin-top: 100px; font-size: 14px; }
 footer.rodape a { color: #cbd5e0; }
