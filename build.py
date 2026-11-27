@@ -40,7 +40,11 @@ SLOGAN = "Conhecimento sem fronteiras"
 EDITORA = "Revista MultiAcadêmica"
 IDIOMA = "pt"
 ANO_BASE_VOLUME = 2022  # v. 1 = 2023, v. 2 = 2024 ...
-POR_PAGINA_HOME = 10
+POR_PAGINA = 6          # artigos por página nas listas
+EMAIL = "revistamultiacademica@gmail.com"
+LICENCA_NOME = "CC BY 4.0"
+LICENCA_URL = "https://creativecommons.org/licenses/by/4.0/"
+OAI_DOMINIO = "revistamultiacademica.com.br"
 DOMINIOS_ANTIGOS = {"www.revistamultiacademica.com.br", "revistamultiacademica.com.br"}
 
 VOLUMES = {"volume01": 1, "volume02": 2, "volume03": 3, "volume04": 4}
@@ -427,12 +431,117 @@ def processar_artigo(item):
     texto = texto_puro(corpo)
     mm = re.search(r"\b(RESUMO|Resumo|ABSTRACT)\b[:\s\-–]*", texto)
     resumo = texto[mm.end():] if mm else texto
+    if not a.palavras:  # palavras-chave escritas no texto do post
+        mm = re.search(r"(?i:Palavras\s*[\-–—]?\s*chaves?)\s*[:.\-–]\s*(.{3,400}?)\s*(?:\b(?:ABSTRACT|Abstract|Keywords?|DOI|VISUALIZAR|BAIXAR|REFERÊNCIAS|INTRODUÇÃO)\b|$)", texto)
+        if mm:
+            a.palavras = [x.strip(" .") for x in re.split(r"\s*[;,]\s*|\.\s+", mm.group(1))
+                          if 1 < len(x.strip(" .")) < 70][:10]
     a.resumo_curto = cortar(resumo_meta or resumo, 320)
+    rc = resumo_meta or re.split(r"\b(?:(?i:Palavras\s*[\-–—]?\s*chaves?)|ABSTRACT|Abstract\s*:|INTRODUÇÃO|DOI\s*:|VISUALIZAR|BAIXAR|REFERÊNCIAS)", resumo)[0] or resumo
+    a.resumo_completo = cortar(rc.strip(" :-–"), 4000)
     a.descricao = cortar(resumo_meta or resumo, 155)
     return a
 
 
+# ---------------------------------------------------------------- ARTIGOS DO PAINEL (Pages CMS)
+NOVOS = RAIZ / "artigos-novos"
+UPLOADS = RAIZ / "uploads"
+
+
+def opcoes_areas():
+    """(nome mostrado no painel, rótulo interno) — usado no painel e no gerador."""
+    ops = []
+    for _, itens in GRUPOS_AREAS:
+        ops += [(nome, label) for label, nome in itens]
+    ops += [(f"{nome} (UNIP)", label) for label, nome in UNIP_CURSOS]
+    for _, itens in UNIGRANDE_GRUPOS:
+        ops += [(f"{nome} (UniGrande)", label) for label, nome in itens]
+    return ops
+
+
+def lista(v):
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [x.strip() for x in re.split(r"[;\n]", v) if x.strip()]
+    return [str(x).strip() for x in v if str(x).strip()]
+
+
+def paragrafos(txt):
+    return "".join(f"<p>{E(b.strip())}</p>" for b in re.split(r"\n\s*\n", txt or "") if b.strip())
+
+
+def processar_json(caminho):
+    d = json.loads(caminho.read_text(encoding="utf-8"))
+    a = Artigo()
+    a.arquivo_antigo = ""
+    a.caminho_ficha = ""
+    a.titulo = (d.get("titulo") or "").strip() or caminho.stem
+    a.slug = slugify(d.get("endereco") or caminho.stem)[:90].strip("-")
+    a.autores = [nome_exibicao(x) for x in lista(d.get("autores"))]
+    a.data = ler_data(str(d.get("data") or "")) or datetime.fromtimestamp(caminho.stat().st_mtime)
+    a.so_ano = bool(re.fullmatch(r"\s*\d{4}\s*", str(d.get("data") or "")))
+    a.publicado_blog = a.data
+    a.data_iso = a.data.strftime("%Y-%m-%d")
+    a.atualizado = a.data_iso
+    mapa = {norm(n): l for n, l in opcoes_areas()}
+    a.labels = [mapa.get(norm(x), x) for x in lista(d.get("areas"))]
+    if any(norm(l).startswith("unip") for l in a.labels) and UNIP_GERAL not in a.labels:
+        a.labels.append(UNIP_GERAL)
+    a.secoes = []
+    vol = d.get("volume")
+    a.volume = int(vol) if str(vol or "").strip().isdigit() else max(1, a.data.year - ANO_BASE_VOLUME)
+    a.numero = str(d.get("numero") or "").strip()
+    a.paginas = ("", "")
+    a.palavras = lista(d.get("palavras_chave"))
+    a.idioma = IDIOMA
+    doi = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", str(d.get("doi") or "").strip(), flags=re.I)
+    a.doi = doi if doi.startswith("10.") else ""
+    a.zenodo = ""
+    for fonte in (str(d.get("zenodo") or ""), a.doi):
+        for rx in ZENODO_RE:
+            m = rx.search(fonte)
+            if m and not a.zenodo:
+                a.zenodo = m.group(1)
+    a.pdf_externo = ""
+    pdf = str(d.get("pdf") or "").strip().lstrip("/")
+    a.pdf_arquivo = (RAIZ / pdf) if pdf and (RAIZ / pdf).is_file() else None
+    corpo = ""
+    if d.get("resumo"):
+        corpo += "<h3>RESUMO</h3>" + paragrafos(d["resumo"])
+        if a.palavras:
+            corpo += f"<p><b>Palavras-chave:</b> {E('; '.join(a.palavras))}.</p>"
+    if d.get("abstract"):
+        corpo += "<h3>ABSTRACT</h3>" + paragrafos(d["abstract"])
+        if lista(d.get("keywords")):
+            corpo += f"<p><b>Keywords:</b> {E('; '.join(lista(d.get('keywords'))))}.</p>"
+    if a.doi:
+        corpo += f"<p><b>DOI:</b> <a href='https://doi.org/{E(a.doi, quote=True)}'>{E(a.doi)}</a></p>"
+    corpo += d.get("texto") or ""
+    a.corpo = corpo
+    resumo = (d.get("resumo") or "").strip() or texto_puro(corpo)
+    a.resumo_curto = cortar(re.sub(r"\s+", " ", resumo), 320)
+    a.resumo_completo = cortar(re.sub(r"\s+", " ", resumo), 4000)
+    a.licenca = str(d.get("licenca") or "")
+    a.descricao = cortar(re.sub(r"\s+", " ", resumo), 155)
+    return a
+
+
+def ler_artigos_novos():
+    if not NOVOS.exists():
+        return []
+    out = []
+    for f in sorted(NOVOS.glob("*.json")):
+        try:
+            out.append(processar_json(f))
+        except Exception as e:  # noqa: BLE001
+            AVISOS.append(f"ERRO ao ler {f.name}: {e}")
+    return out
+
+
 def localizar_pdf(a):
+    if getattr(a, "pdf_arquivo", None):
+        return a.pdf_arquivo
     for nome in (f"{a.slug}.pdf", f"{a.zenodo}.pdf" if a.zenodo else None):
         if nome and (PDFS / nome).exists():
             return PDFS / nome
@@ -583,7 +692,8 @@ def pagina(titulo, corpo, caminho, descricao="", head_extra="", antes="", sideba
 <aside>{sidebar}</aside>
 </div>
 <footer class='rodape'>&#169; {datetime.now().year} {E(REVISTA)} &#8212; {E(SLOGAN)}. ISSN {ISSN}.
-<br/><a href='/artigos/'>Todos os artigos</a> · <a href='/volumes/'>Volumes</a> · <a href='/p/sobre-revista/'>Sobre a revista</a></footer>
+<br/><a href='/artigos/'>Todos os artigos</a> · <a href='/volumes/'>Volumes</a> · <a href='/p/sobre-revista/'>Sobre a revista</a> · <a href='/oai?verb=Identify'>OAI-PMH</a> · <a href='/feed.xml'>Feed</a>
+<br/>Conteúdo em acesso aberto sob licença <a rel='license' href='{LICENCA_URL}'>{LICENCA_NOME}</a> · Contato: {EMAIL}</footer>
 <script src='/assets/app.js' defer></script>
 </body>
 </html>
@@ -618,10 +728,54 @@ def card(a):
 </article>"""
 
 
-def lista_cards(artigos, uma_coluna=False):
+def lista_cards(artigos, uma_coluna=True):
     if not artigos:
         return "<div class='vazio'>Nenhum artigo publicado nesta seção ainda.</div>"
-    return f"<div class='lista-artigos{' uma-coluna' if uma_coluna else ''}'>" + "".join(card(a) for a in artigos) + "</div>"
+    return "<div class='lista-artigos uma-coluna'>" + "".join(card(a) for a in artigos) + "</div>"
+
+
+def ordem(a):
+    return (a.data, a.publicado_blog)
+
+
+def url_pagina(base, n):
+    return base if n == 1 else f"{base}pagina/{n}/"
+
+
+def paginador(base, n, total):
+    if total <= 1:
+        return ""
+    itens = []
+    if n > 1:
+        itens.append(f"<a class='pdf-button' rel='prev' href='{url_pagina(base, n - 1)}'><i class='fas fa-arrow-left'></i> ANTERIOR</a>")
+    for i in range(1, total + 1):
+        if i == n:
+            itens.append(f"<span class='pag-atual' aria-current='page'>{i}</span>")
+        elif i in (1, total) or abs(i - n) <= 2:
+            itens.append(f"<a class='pag-num' href='{url_pagina(base, i)}'>{i}</a>")
+        elif abs(i - n) == 3:
+            itens.append("<span class='pag-sep'>…</span>")
+    if n < total:
+        itens.append(f"<a class='pdf-button' rel='next' href='{url_pagina(base, n + 1)}'>PRÓXIMA <i class='fas fa-arrow-right'></i></a>")
+    return f"<nav class='paginacao' aria-label='Páginas'>{''.join(itens)}</nav>"
+
+
+def escrever_lista(base, titulo, h1, artigos, descricao="", **kw):
+    """Escreve a lista paginada: base, base/pagina/2/, base/pagina/3/ ..."""
+    artigos = sorted(artigos, key=ordem, reverse=True)
+    blocos = [artigos[i:i + POR_PAGINA] for i in range(0, len(artigos), POR_PAGINA)] or [[]]
+    total = len(blocos)
+    for n, bloco in enumerate(blocos, 1):
+        url = url_pagina(base, n)
+        head = kw.pop("head_extra", "") if n == 1 else ""
+        if n > 1:
+            head += f"<link rel='prev' href='{SITE_URL}{url_pagina(base, n - 1)}'/>"
+        if n < total:
+            head += f"<link rel='next' href='{SITE_URL}{url_pagina(base, n + 1)}'/>"
+        sufixo = f" — página {n} de {total}" if n > 1 else ""
+        corpo = (f"<h1 class='volume-title'>{E(h1)}{E(sufixo)}</h1>" if h1 else "") + lista_cards(bloco) + paginador(base, n, total)
+        escrever(url, pagina((titulo + sufixo) if titulo else (f"Artigos{sufixo}" if n > 1 else ""), corpo, url,
+                             descricao=descricao, head_extra=head, **kw))
 
 
 def data_txt(a):
@@ -684,6 +838,8 @@ def meta_artigo(a):
     if a.palavras:
         add("citation_keywords", "; ".join(a.palavras))
     add("citation_abstract_html_url", f"{SITE_URL}{a.url}")
+    add("citation_fulltext_html_url", f"{SITE_URL}{a.url}")
+    add("citation_abstract", getattr(a, "resumo_completo", ""))
     if a.pdf_local:
         add("citation_pdf_url", f"{SITE_URL}{a.url}{a.pdf_nome}")
     # Dublin Core (complementar)
@@ -697,8 +853,100 @@ def meta_artigo(a):
     add("DC.language", a.idioma)
     if a.doi:
         add("DC.identifier.DOI", a.doi)
+        add("DC.identifier", f"https://doi.org/{a.doi}")
+    add("DC.description", getattr(a, "resumo_completo", ""))
+    for k in a.palavras:
+        add("DC.subject", k)
+    add("DC.publisher", EDITORA)
+    add("DC.rights", f"{LICENCA_NOME} — {LICENCA_URL}")
+    add("DC.format", "application/pdf" if a.pdf_local else "text/html")
+    # PRISM (usado por alguns agregadores)
+    add("prism.publicationName", REVISTA)
+    add("prism.issn", ISSN)
+    add("prism.volume", a.volume)
+    add("prism.number", a.numero)
+    add("prism.doi", a.doi)
+    add("prism.publicationDate", str(a.data.year) if a.so_ano else a.data.strftime("%Y-%m-%d"))
+    m.append(f"<link rel='license' href='{LICENCA_URL}'/>")
     m.append("<meta property='og:type' content='article'/>")
+    m.append(jsonld_artigo(a))
     return "\n".join(m)
+
+
+def jsonld(obj):
+    txt = json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+    return f"<script type='application/ld+json'>{txt}</script>"
+
+
+def jsonld_revista():
+    return jsonld({"@context": "https://schema.org", "@type": "Periodical", "name": REVISTA, "issn": ISSN,
+                   "url": SITE_URL + "/", "publisher": {"@type": "Organization", "name": EDITORA, "email": EMAIL},
+                   "inLanguage": "pt-BR", "isAccessibleForFree": True, "license": LICENCA_URL,
+                   "description": f"{REVISTA}: periódico científico multidisciplinar de acesso aberto. {SLOGAN}."})
+
+
+def jsonld_artigo(a):
+    obj = {
+        "@context": "https://schema.org", "@type": "ScholarlyArticle",
+        "headline": a.titulo[:110], "name": a.titulo, "url": f"{SITE_URL}{a.url}",
+        "author": [{"@type": "Person", "name": n} for n in a.autores],
+        "datePublished": str(a.data.year) if a.so_ano else a.data.strftime("%Y-%m-%d"),
+        "inLanguage": "pt-BR", "isAccessibleForFree": True, "license": LICENCA_URL,
+        "publisher": {"@type": "Organization", "name": EDITORA},
+        "isPartOf": {"@type": "PublicationVolume", "volumeNumber": str(a.volume),
+                     "isPartOf": {"@type": "Periodical", "name": REVISTA, "issn": ISSN}},
+    }
+    if getattr(a, "resumo_completo", ""):
+        obj["abstract"] = a.resumo_completo
+    if a.palavras:
+        obj["keywords"] = ", ".join(a.palavras)
+    if a.doi:
+        obj["identifier"] = {"@type": "PropertyValue", "propertyID": "DOI", "value": a.doi}
+        obj["sameAs"] = f"https://doi.org/{a.doi}"
+    if a.pdf_local:
+        obj["encoding"] = {"@type": "MediaObject", "encodingFormat": "application/pdf",
+                           "contentUrl": f"{SITE_URL}{a.url}{a.pdf_nome}"}
+    return jsonld(obj)
+
+
+def ris(a):
+    l = ["TY  - JOUR", f"TI  - {a.titulo}"] + [f"AU  - {sobrenome_primeiro(n)}" for n in a.autores]
+    l += [f"PY  - {a.data.year}", f"DA  - {a.data.strftime('%Y/%m/%d') if not a.so_ano else a.data.year}",
+          f"JO  - {REVISTA}", f"SN  - {ISSN}", f"VL  - {a.volume}"]
+    if a.numero:
+        l.append(f"IS  - {a.numero}")
+    if a.doi:
+        l.append(f"DO  - {a.doi}")
+    l += [f"KW  - {k}" for k in a.palavras]
+    if getattr(a, "resumo_completo", ""):
+        l.append(f"AB  - {a.resumo_completo}")
+    l += [f"UR  - {SITE_URL}{a.url}", "LA  - pt", f"PB  - {EDITORA}"]
+    if a.pdf_local:
+        l.append(f"L1  - {SITE_URL}{a.url}{a.pdf_nome}")
+    l.append("ER  - ")
+    return "\r\n".join(l) + "\r\n"
+
+
+def sobrenome_primeiro(nome):
+    """'Ana Beatriz Silva' -> 'Silva, Ana Beatriz' (formato preferido por Zotero/Mendeley)."""
+    if "," in nome:
+        return nome
+    p = nome.split()
+    if len(p) < 2:
+        return nome
+    k = 2 if p[-1].lower().strip(".") in {"junior", "júnior", "jr", "filho", "neto", "sobrinho"} and len(p) > 2 else 1
+    return " ".join(p[-k:]) + ", " + " ".join(p[:-k])
+
+
+def bibtex(a):
+    def esc(t):
+        return str(t).replace("\\", " ").replace("{", "").replace("}", "")
+    chave = re.sub(r"[^a-z]", "", sem_acento((a.autores[0].split()[-1] if a.autores else "artigo")).lower()) + str(a.data.year)
+    campos = [("title", a.titulo), ("author", " and ".join(sobrenome_primeiro(n) for n in a.autores)), ("journal", REVISTA), ("year", a.data.year),
+              ("volume", a.volume), ("number", a.numero), ("issn", ISSN), ("doi", a.doi),
+              ("url", f"{SITE_URL}{a.url}"), ("keywords", ", ".join(a.palavras)), ("language", "portuguese")]
+    corpo = ",\n".join(f"  {k} = {{{esc(v)}}}" for k, v in campos if v)
+    return f"@article{{{chave},\n{corpo}\n}}\n"
 
 
 def pagina_artigo(a):
@@ -712,6 +960,8 @@ def pagina_artigo(a):
         botoes += f"<a class='pdf-button' href='https://doi.org/{E(a.doi, quote=True)}'><i class='fa-solid fa-link'></i> DOI: {E(a.doi)}</a>"
     if a.zenodo:
         botoes += f"<a class='pdf-button' href='https://zenodo.org/records/{a.zenodo}'><i class='fa-solid fa-database'></i> Zenodo</a>"
+    botoes += ("<a class='pdf-button' href='citacao.ris'><i class='fa-solid fa-quote-right'></i> RIS</a>"
+               "<a class='pdf-button' href='citacao.bib'><i class='fa-solid fa-quote-right'></i> BibTeX</a>")
     sufixo = {"unip": " - UNIP", "unigrande": " - UniGrande"}
     secoes = ", ".join(f"<a href='{s.url}'>{E(s.nome + sufixo.get(s.tipo, ''))}</a>"
                        for s in a.secoes if s.tipo != "volume")
@@ -730,13 +980,13 @@ def pagina_artigo(a):
 {reescrever_links(a.corpo)}
 </div>
 <div class='como-citar'><h2>Como citar (ABNT)</h2><p>{citacao_abnt(a)}</p></div>
+<p class='licenca'>Este artigo é publicado em acesso aberto sob a licença <a rel='license' href='{LICENCA_URL}'>Creative Commons Atribuição ({LICENCA_NOME})</a>.</p>
 </article>"""
     sidebar = sidebar_unip() if any(s.tipo.startswith("unip") for s in a.secoes) else None
     return pagina(a.titulo, corpo, a.url, descricao=a.descricao, head_extra=meta_artigo(a), sidebar=sidebar)
 
 
 def pagina_secao(s):
-    artigos = sorted(s.artigos, key=lambda a: a.data, reverse=True)
     antes = barra_busca()
     sidebar = None
     classe = ""
@@ -749,16 +999,15 @@ def pagina_secao(s):
         classe = "cursos-primeiro"
     else:
         antes += bloco_areas("Áreas de Conhecimento", GRUPOS_AREAS, "area")
-    corpo = f"<h1 class='volume-title'>{E(s.titulo)}</h1>" + lista_cards(artigos)
-    return pagina(s.titulo, corpo, s.url, antes=antes, sidebar=sidebar, classe_grid=classe,
-                  descricao=f"Artigos publicados — {s.titulo} — {REVISTA} (ISSN {ISSN}).")
+    escrever_lista(s.url, s.titulo, s.titulo, s.artigos, antes=antes, sidebar=sidebar, classe_grid=classe,
+                   descricao=f"Artigos publicados — {s.titulo} — {REVISTA} (ISSN {ISSN}).")
 
 
 # ---------------------------------------------------------------- CONSTRUÇÃO
 def construir():
     xmls = sorted(list(CONTEUDO.glob("*.xml")) + list(CONTEUDO.glob("*.atom"))) if CONTEUDO.exists() else []
-    if not xmls:
-        sys.exit("ERRO: coloque o backup do Blogger (arquivo .xml) dentro da pasta 'conteudo/'.")
+    if not xmls and not (RAIZ / "artigos-novos").exists():
+        sys.exit("ERRO: não há conteúdo (nem backup em conteudo/, nem artigos em artigos-novos/).")
     montar_secoes()
     itens = []
     for x in xmls:
@@ -767,9 +1016,22 @@ def construir():
     paginas = [i for i in itens if i["tipo"] == "PAGE"]
     print(f"Backup lido: {len(posts)} artigos e {len(paginas)} páginas fixas.")
 
+    novos = ler_artigos_novos()
+    if novos:
+        print(f"Painel: {len(novos)} artigo(s) em artigos-novos/.")
     artigos, usados = [], set()
-    for p in posts:
-        a = processar_artigo(p)
+    antigos = [processar_artigo(p) for p in posts]
+    # artigo republicado pelo painel/DOI substitui o do Blogger (mesmo DOI), sem duplicar
+    por_doi = {n.doi.lower(): n for n in novos if n.doi}
+    mantidos = []
+    for v in antigos:
+        n = por_doi.get(v.doi.lower()) if v.doi else None
+        if n:
+            n.arquivo_antigo, n.caminho_ficha = v.arquivo_antigo, v.caminho_ficha
+            n.slug = v.slug  # mantém o mesmo endereço
+        else:
+            mantidos.append(v)
+    for a in mantidos + novos:
         base, n = a.slug, 2
         while a.slug in usados:
             a.slug = f"{base}-{n}"
@@ -795,7 +1057,8 @@ def construir():
             g = SECOES[norm(UNIGRANDE_GERAL)]
             if a not in g.artigos:
                 g.artigos.append(a)
-        MAPA_CAMINHOS[a.arquivo_antigo] = a.url
+        if a.arquivo_antigo:
+            MAPA_CAMINHOS[a.arquivo_antigo] = a.url
         if a.caminho_ficha:
             MAPA_CAMINHOS[a.caminho_ficha] = a.url
         MAPA_CAMINHOS["/" + base] = a.url
@@ -817,6 +1080,8 @@ def construir():
     (SAIDA / "assets").mkdir(parents=True)
     for f in STATIC.iterdir():
         shutil.copy(f, SAIDA / "assets" / f.name)
+    if UPLOADS.exists():
+        shutil.copytree(UPLOADS, SAIDA / "uploads", ignore=shutil.ignore_patterns("*.pdf", "*.PDF"))
 
     # artigos + PDFs
     sem_pdf, sem_autor, pdf_grande = [], [], []
@@ -835,10 +1100,12 @@ def construir():
         if not a.autores:
             sem_autor.append(a)
         escrever(a.url, pagina_artigo(a))
+        (destino / "citacao.ris").write_text(ris(a), encoding="utf-8")
+        (destino / "citacao.bib").write_text(bibtex(a), encoding="utf-8")
 
     # seções
     for s in SECOES_LISTA:
-        escrever(s.url, pagina_secao(s))
+        pagina_secao(s)
 
     # páginas fixas
     for p in paginas:
@@ -854,10 +1121,7 @@ def construir():
 
     # início
     antes = barra_busca() + bloco_areas("Áreas de Conhecimento", GRUPOS_AREAS, "area")
-    corpo = ("<h1 class='volume-title'>Artigos recentes</h1>" + lista_cards(artigos[:POR_PAGINA_HOME]) +
-             "<div class='blog-pager'><a class='pdf-button' href='/artigos/'>VER TODOS OS ARTIGOS "
-             "<i class='fas fa-arrow-right'></i></a></div>")
-    escrever("/", pagina("", corpo, "/", antes=antes))
+    escrever_lista("/", "", "Artigos publicados", artigos, antes=antes, head_extra=jsonld_revista())
 
     # todos os artigos, por ano (navegação por data exigida pelo Google Acadêmico)
     por_ano = {}
@@ -888,6 +1152,7 @@ def construir():
                "s": ", ".join(s.nome for s in a.secoes), "k": "; ".join(a.palavras)} for a in artigos]
     (SAIDA / "busca").mkdir(exist_ok=True)
     (SAIDA / "busca" / "indice.json").write_text(json.dumps(indice, ensure_ascii=False), encoding="utf-8")
+    gerar_oai(artigos)
     escrever("/busca/", pagina("Busca", BUSCA_HTML, "/busca/", antes=barra_busca(), indexar=False))
 
     escrever("/404.html", pagina("Página não encontrada",
@@ -900,7 +1165,10 @@ def construir():
     gerar_feed(artigos)
     (SAIDA / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\nDisallow: /busca/\n\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
-    (SAIDA / "_headers").write_text("/assets/*\n  Cache-Control: public, max-age=86400\n/*.pdf\n  Content-Type: application/pdf\n",
+    (SAIDA / "_headers").write_text("/assets/*\n  Cache-Control: public, max-age=86400\n/*.pdf\n  Content-Type: application/pdf\n"
+        "/artigos/*/citacao.ris\n  Content-Type: application/x-research-info-systems; charset=utf-8\n"
+        "/artigos/*/citacao.bib\n  Content-Type: application/x-bibtex; charset=utf-8\n"
+        "/oai-dados.json\n  X-Robots-Tag: noindex\n",
                                     encoding="utf-8")
 
     # relatório
@@ -921,6 +1189,55 @@ def construir():
           f"{len(sem_autor)} sem autor. Detalhes em relatorio.txt")
 
 
+def gerar_oai(artigos):
+    """Dados lidos pelo endpoint OAI-PMH (functions/oai.js) — coleta por BASE, OpenAIRE, CORE etc."""
+    prefixo = {"volume": "volume", "area": "area", "unip": "unip", "unip-geral": "unip",
+               "unigrande": "unigrande", "unigrande-geral": "unigrande", "tema": "tema"}
+    nomes_pai = {"volume": "Volumes", "area": "Áreas de conhecimento", "unip": UNIP_NOME,
+                 "unigrande": UNIGRANDE_NOME, "tema": "Temas"}
+    def spec(sec):
+        pai = prefixo[sec.tipo]
+        if sec.tipo.endswith("-geral"):
+            return pai
+        fim = sec.url.rstrip("/").split("/")[-1]
+        return f"{pai}:{'v' + fim if sec.tipo == 'volume' else fim}"
+    sets = {}
+    for sec in SECOES_LISTA:
+        if not sec.artigos:
+            continue
+        pai = prefixo[sec.tipo]
+        sets.setdefault(pai, nomes_pai[pai])
+        if not sec.tipo.endswith("-geral"):
+            sets[spec(sec)] = sec.titulo
+    registros = []
+    for a in artigos:
+        ids = [f"{SITE_URL}{a.url}"] + ([f"https://doi.org/{a.doi}"] if a.doi else [])
+        fonte = f"{REVISTA}; v. {a.volume}" + (f", n. {a.numero}" if a.numero else "") + f" ({a.data.year}); ISSN {ISSN}"
+        registros.append({
+            "id": a.slug,
+            "datestamp": (a.atualizado or a.data_iso)[:10],
+            "sets": sorted({spec(s) for s in a.secoes} | {prefixo[s.tipo] for s in a.secoes}),
+            "title": a.titulo,
+            "creators": a.autores,
+            "subjects": list(dict.fromkeys(a.palavras + [s.nome for s in a.secoes if s.tipo in ("area", "unip", "unigrande", "tema")])),
+            "description": getattr(a, "resumo_completo", ""),
+            "date": str(a.data.year) if a.so_ano else a.data.strftime("%Y-%m-%d"),
+            "identifiers": ids,
+            "pdf": f"{SITE_URL}{a.url}{a.pdf_nome}" if a.pdf_local else "",
+            "source": fonte,
+            "doi": a.doi,
+        })
+    dados = {
+        "repositoryName": REVISTA, "baseURL": f"{SITE_URL}/oai", "adminEmail": EMAIL,
+        "dominio": OAI_DOMINIO, "publisher": EDITORA, "issn": ISSN,
+        "license": LICENCA_URL, "licenseName": LICENCA_NOME,
+        "earliest": min((r["datestamp"] for r in registros), default="2023-01-01"),
+        "sets": [{"spec": k, "name": v} for k, v in sorted(sets.items())],
+        "records": registros,
+    }
+    (SAIDA / "oai-dados.json").write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+
+
 def gerar_redirects(artigos, paginas):
     regras, vistos = [], set()
 
@@ -932,6 +1249,7 @@ def gerar_redirects(artigos, paginas):
         vistos.add(origem)
         regras.append(f"{origem} {destino} 301")
 
+    artigos = [a for a in artigos if a.arquivo_antigo]  # só os que vieram do Blogger têm endereço antigo
     for a in artigos:
         add(a.arquivo_antigo, a.url)
         if a.caminho_ficha:
