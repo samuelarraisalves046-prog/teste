@@ -53,7 +53,7 @@ def separar_resumo(descricao_html):
         mm = re.search(rotulo + r"\s*[:.\-–]\s*(.+)$", txt, re.I | re.S)
         if not mm:
             return txt.strip(), []
-        palavras = [p.strip(" .") for p in re.split(r"[;,]", mm.group(1)) if p.strip(" .")]
+        palavras = [p.strip(" .") for p in re.split(r"[;,]|\.\s+", mm.group(1)) if p.strip(" .")]
         return txt[:mm.start()].strip(), palavras
     t, palavras = tirar_palavras(t, r"Palavras\s*[\-–—]?\s*chaves?")
     abstract, keywords_en = tirar_palavras(abstract, r"Key\s*[\-–—]?\s*words?")
@@ -79,7 +79,7 @@ def main():
         sys.exit("ERRO: o registro do Zenodo não tem título.")
     autores = [build.nome_exibicao(c.get("name", "").strip()) for c in md.get("creators", []) if c.get("name")]
     resumo, palavras, abstract, keywords = separar_resumo(md.get("description", ""))
-    zk = [k.strip() for k in md.get("keywords", []) if k.strip()]
+    zk = [p.strip(" .") for k in md.get("keywords", []) for p in re.split(r"\.\s+|;\s*", k) if p.strip(" .")]
     if zk and not palavras:
         palavras = zk
     doi = (md.get("doi") or reg.get("doi") or f"10.5281/zenodo.{rid}").strip()
@@ -133,7 +133,7 @@ def main():
     print(f"  Título:  {titulo}")
     print(f"  Autores: {'; '.join(autores) or 'NENHUM (corrija no painel!)'}")
     print(f"  Data:    {artigo['data']}  |  Áreas: {', '.join(areas) or 'nenhuma'}")
-    print(f"  Endereço: /artigos/{build.slugify(nome)[:90].strip('-')}/")
+    print(f"  Endereço: {build.SITE_URL}/{rid}/")
 
 
 if __name__ == "__main__":

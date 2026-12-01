@@ -418,7 +418,7 @@ def processar_artigo(item):
     # Zenodo / PDF de origem
     a.pdf_externo = m1("citation_pdf_url")
     a.zenodo = ""
-    for fonte in (a.pdf_externo, a.doi, item["html"]):
+    for fonte in (a.doi, a.pdf_externo, item["html"]):
         for rx in ZENODO_RE:
             mm = rx.search(fonte or "")
             if mm:
@@ -493,7 +493,7 @@ def processar_json(caminho):
     a.volume = int(vol) if str(vol or "").strip().isdigit() else max(1, a.data.year - ANO_BASE_VOLUME)
     a.numero = str(d.get("numero") or "").strip()
     a.paginas = ("", "")
-    a.palavras = lista(d.get("palavras_chave"))
+    a.palavras = [k.strip(" .") for x in lista(d.get("palavras_chave")) for k in re.split(r"\.\s+|;\s*", x) if k.strip(" .")]
     a.idioma = IDIOMA
     doi = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", str(d.get("doi") or "").strip(), flags=re.I)
     a.doi = doi if doi.startswith("10.") else ""
@@ -1012,7 +1012,7 @@ def construir():
     novos = ler_artigos_novos()
     if novos:
         print(f"Painel: {len(novos)} artigo(s) em artigos-novos/.")
-    artigos, usados = [], set()
+    artigos, usados, urls_usadas = [], set(), set()
     antigos = [processar_artigo(p) for p in posts]
     # artigo republicado pelo painel/DOI substitui o do Blogger (mesmo DOI), sem duplicar
     por_doi = {n.doi.lower(): n for n in novos if n.doi}
@@ -1030,7 +1030,12 @@ def construir():
             a.slug = f"{base}-{n}"
             n += 1
         usados.add(a.slug)
-        a.url = f"/artigos/{a.slug}/"
+        # endereço = número do DOI do Zenodo (ex.: /20361213/); sem DOI do Zenodo, usa o nome
+        num = next((m.group(1) for rx in ZENODO_RE for m in [rx.search(a.doi or "")] if m), "") or a.zenodo
+        # artigos já existentes (vindos do Blogger) mantêm o endereço atual; só os novos usam o número
+        novo = not a.arquivo_antigo
+        a.url = f"/{num}/" if novo and num and f"/{num}/" not in urls_usadas else f"/artigos/{a.slug}/"
+        urls_usadas.add(a.url)
         for l in a.labels:
             if norm(l) in {norm(k) for k in VOLUMES}:
                 continue
@@ -1082,7 +1087,7 @@ def construir():
         pdf = localizar_pdf(a)
         a.pdf_local = bool(pdf)
         a.pdf_nome = f"{a.slug}.pdf"
-        destino = SAIDA / "artigos" / a.slug
+        destino = SAIDA / a.url.strip("/")
         destino.mkdir(parents=True, exist_ok=True)
         if pdf:
             shutil.copy(pdf, destino / a.pdf_nome)
@@ -1159,8 +1164,8 @@ def construir():
     (SAIDA / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\nDisallow: /busca/\n\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
     (SAIDA / "_headers").write_text("/assets/*\n  Cache-Control: public, max-age=86400\n/*.pdf\n  Content-Type: application/pdf\n"
-        "/artigos/*/citacao.ris\n  Content-Type: application/x-research-info-systems; charset=utf-8\n"
-        "/artigos/*/citacao.bib\n  Content-Type: application/x-bibtex; charset=utf-8\n"
+        "/*/citacao.ris\n  Content-Type: application/x-research-info-systems; charset=utf-8\n"
+        "/*/citacao.bib\n  Content-Type: application/x-bibtex; charset=utf-8\n"
         "/oai-dados.json\n  X-Robots-Tag: noindex\n",
                                     encoding="utf-8")
 
@@ -1235,14 +1240,17 @@ def gerar_redirects(artigos, paginas):
     regras, vistos = [], set()
 
     def add(origem, destino):
-        if origem in vistos or origem == destino or not origem.startswith("/"):
+        if origem in vistos or origem.rstrip("/") == destino.rstrip("/") or not origem.startswith("/"):
             return
         if re.search(r"\s", origem):
             origem = quote(origem, safe="/%")
         vistos.add(origem)
         regras.append(f"{origem} {destino} 301")
 
+    todos = artigos
     artigos = [a for a in artigos if a.arquivo_antigo]  # só os que vieram do Blogger têm endereço antigo
+    for a in todos:  # endereço anterior /artigos/nome/ (usado no teste em .pages.dev)
+        add(f"/artigos/{a.slug}/", a.url)
     for a in artigos:
         add(a.arquivo_antigo, a.url)
         if a.caminho_ficha:
