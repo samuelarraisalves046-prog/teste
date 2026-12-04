@@ -638,7 +638,8 @@ def mensagem(texto):
 
 ARTIGOS_SITE = []        # preenchido em construir()
 _MAIS_LIDOS_CACHE = None
-ARQ_ESTATISTICAS = RAIZ / "estatisticas.csv"   # preenchido à mão pelo editor
+ARQ_ESTATISTICAS = RAIZ / "estatisticas.csv"   # totais acumulados por plataforma (mostrados em cada artigo)
+ARQ_MES = RAIZ / "mais-lidos-mes.csv"          # leituras só do mês (endereco;leituras_mes) para a caixa do mês
 QTD_MAIS_LIDOS = 4
 COLUNAS_NUMEROS = ["site_visitas", "zenodo_visualizacoes", "zenodo_downloads",
                    "academia_visualizacoes", "academia_downloads", "outras_visualizacoes", "outros_downloads"]
@@ -660,6 +661,21 @@ def autores_curto(a):
     if not a.autores:
         return ""
     return a.autores[0] + (" et al." if len(a.autores) > 2 else (f"; {a.autores[1]}" if len(a.autores) == 2 else ""))
+
+
+ROTULO_TOTAL = "leituras"   # nome mostrado no site para a soma de visualizações + downloads
+_TOTAIS_CACHE = None
+
+
+def fmt_milhar(n):
+    return f"{n:,}".replace(",", ".")
+
+
+def total_acessos(a):
+    global _TOTAIS_CACHE
+    if _TOTAIS_CACHE is None:
+        _TOTAIS_CACHE = ler_estatisticas()
+    return _TOTAIS_CACHE.get(a.url, 0)
 
 
 def ler_estatisticas():
@@ -691,29 +707,42 @@ def mais_lidos():
         return _MAIS_LIDOS_CACHE
     lista, vistos = [], set()
     totais = ler_estatisticas()
+    sufixo = ""
+    if ARQ_MES.exists():  # ranking do mês, calculado pela diferença entre dois meses
+        import csv
+        mes = {}
+        with ARQ_MES.open(encoding="utf-8-sig", newline="") as f:
+            for linha in csv.DictReader(f, delimiter=";"):
+                a = artigo_do_caminho((linha.get("endereco") or "").strip())
+                v = re.sub(r"[^\d]", "", str(linha.get("leituras_mes") or ""))
+                if a and v:
+                    mes[a.url] = mes.get(a.url, 0) + int(v)
+        if any(mes.values()):
+            totais, sufixo = mes, " no mês"
     por_url = {a.url: a for a in ARTIGOS_SITE}
     for url, total in sorted(totais.items(), key=lambda kv: (kv[1], ordem(por_url[kv[0]])), reverse=True):
         if total <= 0 or len(lista) >= QTD_MAIS_LIDOS:
             break
         a = por_url[url]
         vistos.add(url)
-        lista.append((url, a.titulo, autores_curto(a), rotulo_principal(a)))
+        lista.append((url, a.titulo, autores_curto(a), rotulo_principal(a), total, sufixo))
     for antigo, titulo, autores, area in MAIS_LIDOS:  # complemento fixo
         if len(lista) >= QTD_MAIS_LIDOS:
             break
         url = MAPA_CAMINHOS.get(antigo) or MAPA_CAMINHOS.get(antigo.rstrip("/")) or novo_endereco(antigo)
         if url not in vistos:
             vistos.add(url)
-            lista.append((url, titulo, autores, area))
+            lista.append((url, titulo, autores, area, 0, ""))
     _MAIS_LIDOS_CACHE = lista
     return lista
 
 
 def sidebar_padrao():
     itens = ""
-    for url, titulo, autores, area in mais_lidos():
+    for url, titulo, autores, area, total, sufixo in mais_lidos():
+        cont = f" · <span class='n'>{fmt_milhar(total)} {ROTULO_TOTAL}{sufixo}</span>" if total else ""
         itens += (f"<li><a href='{E(url)}'><div class='t'>{E(titulo)}</div><div class='a'>{E(autores)}</div>"
-                  f"<span class='l'>{E(area)}</span></a></li>")
+                  f"<span class='l'>{E(area)}</span>{cont}</a></li>")
     return f"""<div class='sidebar-widget destaque'><h2 class='widget-title' style='color:#fff;border-color:#fff'>Chamada de trabalhos</h2>
 <p>A Revista MultiAcadêmica recebe artigos em fluxo contínuo. Contribua com a comunidade científica!</p>
 <a class='botao-submeter' href='/p/submissoes/'>SUBMETER ARTIGO</a></div>
@@ -1033,6 +1062,10 @@ def pagina_artigo(a):
            f"{data_txt(a)} · ISSN {ISSN}")
     if secoes:
         pub += f"<br/>{secoes}"
+    tot = total_acessos(a)
+    if tot:
+        pub += (f"<br/><span class='acessos' title='Soma de visualizações e downloads no site da revista, "
+                f"no Zenodo e no Academia.edu'><i class='fa-solid fa-chart-simple'></i> {fmt_milhar(tot)} {ROTULO_TOTAL}</span>")
     corpo = f"""<article class='post-inner'>
 <h1>{E(a.titulo)}</h1>
 <div class='ficha'>
