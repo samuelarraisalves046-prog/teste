@@ -129,6 +129,14 @@ def main():
         "texto": "",
     }
     destino.write_text(json.dumps(artigo, ensure_ascii=False, indent=2), encoding="utf-8")
+    # acrescenta a linha do artigo novo no arquivo de estatísticas (números em zero)
+    est = build.RAIZ / "estatisticas.csv"
+    endereco = f"/{rid}/"
+    if est.exists() and endereco not in est.read_text(encoding="utf-8-sig"):
+        with est.open("a", encoding="utf-8", newline="") as f:
+            titulo_curto = re.sub(r"[;\r\n]+", " ", titulo)[:90]
+            f.write(f"{endereco};0;0;0;0;0;0;0;{titulo_curto}\n")
+        print(f"  Linha adicionada em estatisticas.csv: {endereco}")
     print(f"\nArtigo criado: {destino.name}")
     print(f"  Título:  {titulo}")
     print(f"  Autores: {'; '.join(autores) or 'NENHUM (corrija no painel!)'}")

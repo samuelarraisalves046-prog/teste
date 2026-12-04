@@ -636,10 +636,82 @@ def mensagem(texto):
             f"<p class='academic-text'>{texto}</p></div></div>")
 
 
+ARTIGOS_SITE = []        # preenchido em construir()
+_MAIS_LIDOS_CACHE = None
+ARQ_ESTATISTICAS = RAIZ / "estatisticas.csv"   # preenchido à mão pelo editor
+QTD_MAIS_LIDOS = 4
+COLUNAS_NUMEROS = ["site_visitas", "zenodo_visualizacoes", "zenodo_downloads",
+                   "academia_visualizacoes", "academia_downloads", "outras_visualizacoes", "outros_downloads"]
+
+
+def artigo_do_caminho(caminho):
+    """Acha o artigo de um endereço do site (atual, antigo do Blogger ou do PDF)."""
+    caminho = urlparse(caminho).path or "/"
+    for a in ARTIGOS_SITE:
+        if caminho == a.url or caminho.startswith(a.url):
+            return a
+    destino = MAPA_CAMINHOS.get(caminho) or MAPA_CAMINHOS.get(caminho.rstrip("/"))
+    if destino:
+        return next((a for a in ARTIGOS_SITE if a.url == destino), None)
+    return None
+
+
+def autores_curto(a):
+    if not a.autores:
+        return ""
+    return a.autores[0] + (" et al." if len(a.autores) > 2 else (f"; {a.autores[1]}" if len(a.autores) == 2 else ""))
+
+
+def ler_estatisticas():
+    """Lê estatisticas.csv (separado por ponto e vírgula) → {url do artigo: total}."""
+    import csv
+    totais = {}
+    if not ARQ_ESTATISTICAS.exists():
+        return totais
+    with ARQ_ESTATISTICAS.open(encoding="utf-8-sig", newline="") as f:
+        for n, linha in enumerate(csv.DictReader(f, delimiter=";"), 2):
+            a = artigo_do_caminho((linha.get("endereco") or "").strip())
+            if not a:
+                if (linha.get("endereco") or "").strip():
+                    AVISOS.append(f"estatisticas.csv linha {n}: endereço não encontrado ({linha.get('endereco')})")
+                continue
+            total = 0
+            for c in COLUNAS_NUMEROS:
+                v = re.sub(r"[^\d]", "", str(linha.get(c) or ""))  # aceita 1.234 ou 1 234
+                total += int(v) if v else 0
+            totais[a.url] = totais.get(a.url, 0) + total
+    return totais
+
+
+def mais_lidos():
+    """Lista (url, título, autores, área): os artigos com mais visitas + downloads somados
+    em estatisticas.csv, completando com a lista fixa enquanto houver poucos números."""
+    global _MAIS_LIDOS_CACHE
+    if _MAIS_LIDOS_CACHE is not None:
+        return _MAIS_LIDOS_CACHE
+    lista, vistos = [], set()
+    totais = ler_estatisticas()
+    por_url = {a.url: a for a in ARTIGOS_SITE}
+    for url, total in sorted(totais.items(), key=lambda kv: (kv[1], ordem(por_url[kv[0]])), reverse=True):
+        if total <= 0 or len(lista) >= QTD_MAIS_LIDOS:
+            break
+        a = por_url[url]
+        vistos.add(url)
+        lista.append((url, a.titulo, autores_curto(a), rotulo_principal(a)))
+    for antigo, titulo, autores, area in MAIS_LIDOS:  # complemento fixo
+        if len(lista) >= QTD_MAIS_LIDOS:
+            break
+        url = MAPA_CAMINHOS.get(antigo) or MAPA_CAMINHOS.get(antigo.rstrip("/")) or novo_endereco(antigo)
+        if url not in vistos:
+            vistos.add(url)
+            lista.append((url, titulo, autores, area))
+    _MAIS_LIDOS_CACHE = lista
+    return lista
+
+
 def sidebar_padrao():
     itens = ""
-    for antigo, titulo, autores, area in MAIS_LIDOS:
-        url = MAPA_CAMINHOS.get(antigo) or MAPA_CAMINHOS.get(antigo.rstrip("/")) or novo_endereco(antigo)
+    for url, titulo, autores, area in mais_lidos():
         itens += (f"<li><a href='{E(url)}'><div class='t'>{E(titulo)}</div><div class='a'>{E(autores)}</div>"
                   f"<span class='l'>{E(area)}</span></a></li>")
     return f"""<div class='sidebar-widget destaque'><h2 class='widget-title' style='color:#fff;border-color:#fff'>Chamada de trabalhos</h2>
@@ -1071,6 +1143,7 @@ def construir():
             p["titulo"] = TITULOS_PAGINAS.get(slug) or (texto_puro(h.group(1)) if h else slug.replace("-", " ").title())
         p["tem_titulo_proprio"] = bool(re.search(r"(?is)<h[1-2]\b", p["html"]))
     artigos.sort(key=lambda a: (a.data.year, a.publicado_blog), reverse=True)
+    ARTIGOS_SITE[:] = artigos
 
     # pasta de saída
     if SAIDA.exists():
